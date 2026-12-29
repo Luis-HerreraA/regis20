@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf'
 import { addDraftWatermark, openPdfPreview, parsePdfDate } from '@/others/pdfPreview.js'
+import { formatDestructionActSummary } from '@/others/formatoActasRecepcion.js'
 
 /**
  * Genera el acta de destrucción para método 1 (Incineración)
@@ -30,7 +31,7 @@ export const generarActaDestruccionMetodo1PDF = async (
   // TÍTULO
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(14)
-  doc.text(`ACTA N. ª ${destructionHeader.act_number || 'XX_(año)'}`, pageWidth / 2, yPos, {
+  doc.text(`ACTA N° ${destructionHeader.act_number || 'XX_(año)'}`, pageWidth / 2, yPos, {
     align: 'center',
   })
 
@@ -49,7 +50,7 @@ export const generarActaDestruccionMetodo1PDF = async (
   yPos += 15
 
   // Párrafo principal
-  const parrafo1 = `Teniendo presente lo dispuesto en la ley 20.000 y colaboración entre el Servicio de Salud Magallanes y (empresa colaboradora), en presencia de los funcionarios que más abajo se indican, se procede a la destrucción de materia relacionada equivalente a:`
+  const parrafo1 = `Teniendo presente lo dispuesto en la ley 20.000 y colaboración entre el Servicio de Salud Magallanes y Maderas San Antón Limitada, en presencia de los funcionarios que más abajo se indican, se procede a la destrucción de materia relacionada equivalente a:`
   const lineas1 = doc.splitTextToSize(parrafo1, pageWidth - margin * 2)
   doc.text(lineas1, margin, yPos)
   yPos += lineas1.length * 6 + 10
@@ -76,20 +77,26 @@ export const generarActaDestruccionMetodo1PDF = async (
 
   const amountParts = []
   if (totals.hasUnits) amountParts.push(`${Math.trunc(totals.units)} unidades`)
-  if (totals.hasGrams) amountParts.push(`${totals.grams.toFixed(2)} g`)
+  if (totals.hasGrams) amountParts.push(`${totals.grams.toFixed(2)} gr.`)
   const formattedAmount =
-    amountParts.join(' y ') || `${Number(destructionHeader.weight || 0).toFixed(2)} g`
+    amountParts.join(' y ') || `${Number(destructionHeader.weight || 0).toFixed(2)} gr.`
 
   // Cantidad
   doc.text(
-    `Cantidad:                           ${formattedAmount} (considera envoltorios y bolsas de transporte)`,
+    `Cantidad:                           ${formattedAmount} (Considera envoltorios y bolsas de transporte)`,
     margin,
     yPos,
   )
   yPos += 15
 
-  // Procedimiento Fecha
-  doc.text(`Procedimiento Fecha: ${formattedDate}`, margin, yPos)
+  // Procedimiento y fecha destacada
+  const procedureLabel = 'Procedimiento Fecha: '
+  doc.text(procedureLabel, margin, yPos)
+  const procedureDateX = margin + doc.getTextWidth(procedureLabel)
+  doc.setFont('helvetica', 'bold')
+  doc.text(formattedDate, procedureDateX, yPos)
+  doc.line(procedureDateX, yPos + 1, procedureDateX + doc.getTextWidth(formattedDate), yPos + 1)
+  doc.setFont('helvetica', 'normal')
   yPos += 15
 
   // Método de destrucción
@@ -100,9 +107,28 @@ export const generarActaDestruccionMetodo1PDF = async (
   )
   yPos += 15
 
-  // Rango de actas
-  doc.text(`Actas destrucción: desde XXX – hasta XXX`, margin, yPos)
-  yPos += 15
+  const summaryItems =
+    destructionHeader.items ||
+    destructionHeader.destructionSummaryItems ||
+    destructionHeader.destruction_summary_items ||
+    []
+  const associatedActs = [
+    ...destructionDetails,
+    ...summaryItems.map((item) => ({
+      destructionHeader: {
+        act_number:
+          item.sourceActNumber ||
+          item.source_act_number ||
+          item.destructionHeader?.act_number ||
+          item.destruction_header?.act_number ||
+          '',
+      },
+    })),
+  ]
+  const destructionActsText = `Actas destrucción: ${formatDestructionActSummary(associatedActs)}`
+  const destructionActsLines = doc.splitTextToSize(destructionActsText, pageWidth - margin * 2)
+  doc.text(destructionActsLines, margin, yPos)
+  yPos += destructionActsLines.length * 6 + 9
 
   // Entrega de copias
   doc.text(

@@ -1,6 +1,10 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { addDraftWatermark, openPdfPreview, parsePdfDate } from '@/others/pdfPreview.js'
+import {
+  formatDestructionActSummary,
+  formatReceptionActSummary,
+} from '@/others/formatoActasRecepcion.js'
 
 const isUnitMeasurement = (detail) => {
   const measurementType = String(
@@ -74,6 +78,12 @@ export const generarActaDestruccionCompletadoPDF = async (
   doc.text(lineas1, margin, yPos)
   yPos += lineas1.length * 6 + 10
 
+  const actasDestruccion =
+    'Actas destrucción: ' + formatDestructionActSummary(destructionDetails)
+  const actasDestruccionLines = doc.splitTextToSize(actasDestruccion, pageWidth - margin * 2)
+  doc.text(actasDestruccionLines, margin, yPos)
+  yPos += actasDestruccionLines.length * 6 + 6
+
   // Tabla de muestras
   if (destructionDetails && destructionDetails.length > 0) {
     const muestrasData = destructionDetails.map((detail, index) => [
@@ -138,7 +148,6 @@ export const generarActaDestruccionCompletadoPDF = async (
   // Información de la primera sustancia para Ord. y Acta
   const firstDetail = destructionDetails?.[0]
   const ordNumber = firstDetail?.substance?.reception?.of_number || 'XX'
-  const actaNumber = firstDetail?.substance?.reception?.number || 'XX'
   const policeUnit =
     firstDetail?.substance?.reception?.police?.institutionType?.name || 'Unidad Policial'
   const commune =
@@ -146,18 +155,18 @@ export const generarActaDestruccionCompletadoPDF = async (
 
   // Formatear fechas
   const ofNumberDate = firstDetail?.substance?.reception?.of_number_date
-  const receptionDate = firstDetail?.substance?.reception?.date_reception
 
   const formatDate = (date) => {
     if (!date) return '(día) de (mes) de (año)'
-    const d = new Date(date)
+    const d = parsePdfDate(date)
+    if (!d) return '(día) de (mes) de (año)'
     const day = d.getDate()
     const month = d.toLocaleDateString('es-ES', { month: 'long' })
     const year = d.getFullYear()
     return `${day} de ${month} de ${year}`
   }
 
-  const parrafo2 = `Ord. Nº ${ordNumber} de fecha ${formatDate(ofNumberDate)}, de ${policeUnit}, ${commune}), Acta de Recepción Nº ${actaNumber} de fecha ${formatDate(receptionDate)}, del Servicio de Salud Magallanes a la Fiscalía de Punta Arenas.`
+  const parrafo2 = `Ord. N\u00ba ${ordNumber} de fecha ${formatDate(ofNumberDate)}, de ${policeUnit}, ${commune}), correspondientes a las actas de recepci\u00f3n ${formatReceptionActSummary(destructionDetails)}, del Servicio de Salud Magallanes a la Fiscal\u00eda de Punta Arenas.`
   const lineas2 = doc.splitTextToSize(parrafo2, pageWidth - margin * 2)
   doc.text(lineas2, margin, yPos)
   yPos += lineas2.length * 6 + 8

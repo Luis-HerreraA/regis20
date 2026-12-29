@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
+import { formatReceptionActSummary } from '@/others/formatoActasRecepcion.js'
 
 const isUnitMeasurement = (detail) => {
   const measurementType = String(
@@ -60,6 +61,11 @@ export const generarActaDestruccionPDF = (destructionHeader, destructionDetails)
   const introLines = doc.splitTextToSize(introText, pageWidth - margin * 2)
   doc.text(introLines, margin, yPos)
   yPos += introLines.length * 5 + 5
+
+  const actasRecepcion = `Actas de recepci\u00f3n: ${formatReceptionActSummary(destructionDetails)}`
+  const actasRecepcionLines = doc.splitTextToSize(actasRecepcion, pageWidth - margin * 2)
+  doc.text(actasRecepcionLines, margin, yPos)
+  yPos += actasRecepcionLines.length * 5 + 5
 
   // Crear tabla con las muestras destruidas
   const tableData = (destructionDetails || []).map((detail, index) => [

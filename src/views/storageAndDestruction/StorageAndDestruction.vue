@@ -9,22 +9,26 @@
             <!-- Pestaña de Contramuestra -->
             <TabPanel header="Contramuestra" leftIcon="pi pi-warehouse">
               <div class="contramuestra-container">
+                <p class="text-500 mt-0 mb-3">
+                  Revise y seleccione contramuestras disponibles. Antes de guardar verá el acta, las cantidades y los registros incluidos.
+                </p>
                 <div class="flex justify-content-between align-items-center mb-4">
                   <Button
                     v-if="selectedStorages.length > 0"
-                    label="Enviar a Destrucción"
+                    :label="`Revisar selección (${selectedStorages.length})`"
                     icon="pi pi-trash"
                     @click="openDestructionDialog"
                     severity="warning"
                   />
                 </div>
-
                 <Card>
                   <template #content>
                     <div class="table-container">
                       <DataTable
                         v-model:selection="selectedStorages"
                         :value="storages"
+                        v-model:filters="storageFilters"
+                        :globalFilterFields="['id', 'substance.nsubstance', 'substance.nue', 'substance.reception.number', 'state']"
                         paginator
                         size="large"
                         :rows="10"
@@ -34,16 +38,27 @@
                         class="p-datatable-striped p-datatable-gridlines storages-table"
                         dataKey="id"
                       >
-                        <Column headerStyle="width: 3rem">
+                        <template #header>
+                          <IconField iconPosition="left" class="w-full md:w-20rem">
+                            <InputIcon><i class="pi pi-search" /></InputIcon>
+                            <InputText v-model="storageFilters.global.value" placeholder="Buscar muestra, NUE o acta..." class="w-full" />
+                          </IconField>
+                        </template>
+                                                                        <Column headerStyle="width: 3rem">
                           <template #body="slotProps">
                             <Checkbox
                               v-model="selectedStorages"
                               :value="slotProps.data"
-                              :disabled="slotProps.data.state === 'Enviado a destrucción'"
+                              :disabled="slotProps.data.state === 'Enviado a destrucci\u00f3n'"
+                              v-tooltip.top="slotProps.data.state === 'Enviado a destrucci\u00f3n' ? 'Esta contramuestra ya fue enviada a destrucción' : 'Seleccionar contramuestra para destrucción'"
                             />
                           </template>
                         </Column>
-                        <Column field="id" header="N° de Muestra" />
+                        <Column field="id" header="N° de Muestra">
+                          <template #body="slotProps">
+                            {{ slotProps.data.substance?.nsubstance || '—' }}
+                          </template>
+                        </Column>
                         <Column header="N° NUE">
                           <template #body="slotProps">
                             {{
@@ -64,7 +79,7 @@
                         </Column>
                         <Column header="Estado">
                           <template #body="slotProps">
-                            {{ slotProps.data.state || '—' }}
+                            {{ slotProps.data.state || 'Vigente' }}
                           </template>
                         </Column>
                         <Column header="Fecha">
@@ -82,6 +97,18 @@
             <!-- Pestaña de Destrucción -->
             <TabPanel header="Destrucción" leftIcon="pi pi-ban">
               <div class="destructions-container">
+                <p class="text-500 mt-0 mb-3">
+                  Revise las actas individuales. Seleccione actas pendientes para procesarlas juntas y crear un acta resumen.
+                </p>
+                <div class="flex justify-content-end mb-3">
+                  <Button
+                    :label="`Enviar seleccionadas a destrucción (${selectedDestructionIds.length})`"
+                    icon="pi pi-trash"
+                    severity="warning"
+                    :disabled="selectedDestructionIds.length === 0"
+                    @click="confirmBulkDestruction"
+                  />
+                </div>
                 <Card>
                   <template #content>
                     <div class="table-container">
@@ -126,12 +153,31 @@
                         <template #empty> No se encontraron destrucciones. </template>
                         <template #loading> Cargando destrucciones. Por favor espere. </template>
 
+                        <Column headerStyle="width: 3rem">
+                          <template #header>
+                            <Checkbox
+                              :modelValue="allSelectableDestructionsSelected"
+                              :indeterminate="someSelectableDestructionsSelected"
+                              :binary="true"
+                              :disabled="selectableDestructions.length === 0"
+                              @update:modelValue="toggleAllDestructions"
+                            />
+                          </template>
+                          <template #body="slotProps">
+                            <Checkbox
+                              :modelValue="isDestructionSelected(slotProps.data.id)"
+                              :binary="true"
+                              :disabled="!isDestructionSelectable(slotProps.data)"
+                              @update:modelValue="(checked) => toggleDestruction(slotProps.data.id, checked)"
+                            />
+                          </template>
+                        </Column>
                         <Column :expander="true" headerStyle="width: 3rem" />
                         <Column field="id" header="ID" />
                         <Column field="act_number" header="N° Acta" />
                         <Column field="date_destruction" header="Fecha Destrucción">
                           <template #body="slotProps">
-                            {{ slotProps.data.date_destruction }}
+                            {{ formatDate(slotProps.data.date_destruction) }}
                           </template>
                         </Column>
                         <Column field="weight" header="Cantidad total" />
@@ -154,6 +200,7 @@
                             <div class="flex gap-2 justify-content-center">
                               <Button
                                 v-if="slotProps.data.state === 'DESTRUCCION_MASIVA'"
+                                label="Descargar acta"
                                 icon="pi pi-file-pdf"
                                 severity="success"
                                 text
@@ -162,33 +209,14 @@
                                 v-tooltip.top="'Descargar Acta de Destrucción'"
                               />
                               <Button
-                                v-if="
-                                  slotProps.data.state === 'COMPLETADO' &&
-                                  slotProps.data.methodDestruction?.id === 1
-                                "
-                                icon="pi pi-file"
-                                severity="info"
-                                text
-                                rounded
-                                @click="downloadDestructionReportMethod1(slotProps.data)"
-                                v-tooltip.top="'Descargar Acta Incineración'"
-                              />
-                              <Button
                                 v-if="slotProps.data.state === 'COMPLETADO'"
+                                label="Descargar acta"
                                 icon="pi pi-file-pdf"
                                 severity="warning"
                                 text
                                 rounded
                                 @click="downloadDestructionReportCompletado(slotProps.data)"
                                 v-tooltip.top="'Descargar Acta de Destrucción'"
-                              />
-                              <EditDestruction
-                                v-if="
-                                  slotProps.data.state !== 'DESTRUCCION_MASIVA' &&
-                                  slotProps.data.state !== 'COMPLETADO'
-                                "
-                                :destruction="slotProps.data"
-                                @updated="onDestructionUpdated"
                               />
                             </div>
                           </template>
@@ -248,6 +276,131 @@
                 </Card>
               </div>
             </TabPanel>
+            <TabPanel header="Actas de destrucción" leftIcon="pi pi-file-pdf">
+              <p class="text-500 mt-0 mb-3">
+                Actas individuales que ya fueron completadas. Cada PDF contiene el detalle de esa destrucción.
+              </p>
+              <Card>
+                <template #content>
+                  <DataTable
+                    :value="completedDestructions"
+                    paginator
+                    :rows="10"
+                    :rowsPerPageOptions="[5, 10, 20, 50]"
+                    :loading="loadingDestructions"
+                    dataKey="id"
+                    class="p-datatable-striped p-datatable-gridlines"
+                  >
+                    <template #empty>No hay actas de destrucción completadas.</template>
+                    <template #loading>Cargando actas de destrucción. Por favor espere.</template>
+
+                    <Column field="act_number" header="N° Acta de Destrucción" />
+                    <Column header="Fecha de Destrucción">
+                      <template #body="slotProps">{{ formatDate(slotProps.data.date_destruction) }}</template>
+                    </Column>
+                    <Column header="Método">
+                      <template #body="slotProps">
+                        {{ slotProps.data.methodDestruction?.name || '—' }}
+                      </template>
+                    </Column>
+                    <Column field="weight" header="Cantidad total" />
+                    <Column header="Acciones" bodyStyle="text-align:center">
+                      <template #body="slotProps">
+                        <Button
+                          label="Descargar acta"
+                          icon="pi pi-file-pdf"
+                          severity="success"
+                          outlined
+                          :loading="loadingDetails[slotProps.data.id]"
+                          @click="downloadDestructionReportCompletado(slotProps.data)"
+                        />
+                      </template>
+                    </Column>
+                  </DataTable>
+                </template>
+              </Card>
+            </TabPanel>
+            <TabPanel header="Actas resumen" leftIcon="pi pi-copy">
+              <p class="text-500 mt-0 mb-3">
+                Cada resumen consolida una o varias actas de destrucción. Expanda una fila para revisar las actas origen antes de descargar.
+              </p>
+              <Card>
+                <template #content>
+                  <DataTable
+                    :value="destructionSummaries"
+                    v-model:filters="summaryFilters"
+                    v-model:expandedRows="expandedSummaryRows"
+                    :globalFilterFields="['actNumber', 'act_number', 'dateDestruction', 'date_destruction', 'methodDestruction.name', 'method_destruction.name']"
+                    paginator
+                    :rows="10"
+                    :rowsPerPageOptions="[5, 10, 20, 50]"
+                    :loading="loadingSummaries"
+                    dataKey="id"
+                    class="p-datatable-striped p-datatable-gridlines"
+                  >
+                    <template #header>
+                      <IconField iconPosition="left" class="w-full md:w-20rem">
+                        <InputIcon><i class="pi pi-search" /></InputIcon>
+                        <InputText v-model="summaryFilters.global.value" placeholder="Buscar acta resumen..." class="w-full" />
+                      </IconField>
+                    </template>
+                    <template #empty>No hay actas resumen registradas.</template>
+                    <template #loading>Cargando actas resumen. Por favor espere.</template>
+
+                    <Column header="N° Acta resumen">
+                      <template #body="slotProps">
+                        {{ slotProps.data.actNumber || slotProps.data.act_number || '—' }}
+                      </template>
+                    </Column>
+                    <Column header="Fecha de destrucción">
+                      <template #body="slotProps">
+                        {{ formatDate(slotProps.data.dateDestruction || slotProps.data.date_destruction) }}
+                      </template>
+                    </Column>
+                    <Column header="Actas individuales">
+                      <template #body="slotProps">
+                        {{ getSummaryItems(slotProps.data).length }}
+                      </template>
+                    </Column>
+                    <Column header="Método">
+                      <template #body="slotProps">
+                        {{ slotProps.data.methodDestruction?.name || slotProps.data.method_destruction?.name || '—' }}
+                      </template>
+                    </Column>
+                    <Column :expander="true" headerStyle="width: 3rem" />
+                    <Column header="Acciones" bodyStyle="text-align:center">
+                      <template #body="slotProps">
+                        <Button
+                          label="Descargar acta resumen"
+                          icon="pi pi-file-pdf"
+                          severity="success"
+                          outlined
+                          :loading="loadingSummaryPdf[slotProps.data.id]"
+                          @click="downloadSummaryReport(slotProps.data)"
+                        />
+                      </template>
+                    </Column>
+                    <template #expansion="slotProps">
+                      <div class="p-3">
+                        <h4 class="mt-0 mb-2">Actas de destrucción asociadas</h4>
+                        <DataTable :value="getSummaryItems(slotProps.data)" size="small">
+                          <Column header="N° acta origen">
+                            <template #body="itemSlot">
+                              {{ getSummarySourceActNumber(itemSlot.data) || 'Sin número registrado' }}
+                            </template>
+                          </Column>
+                          <Column header="ID de cabecera">
+                            <template #body="itemSlot">
+                              {{ getSummaryHeaderId(itemSlot.data) || '—' }}
+                            </template>
+                          </Column>
+                        </DataTable>
+                      </div>
+                    </template>
+                  </DataTable>
+                </template>
+              </Card>
+            </TabPanel>
           </TabView>
         </div>
       </div>
@@ -267,20 +420,13 @@
         />
       </Dialog>
 
-      <!-- Diálogo de Edición de Destrucción -->
-      <Dialog
-        v-model:visible="editDestructionDialogVisible"
-        modal
-        header="Editar Destrucción"
-        :style="{ width: '50rem' }"
-        @update:visible="closeEditDestructionDialog"
-      >
-        <EditDestruction
-          :destruction="selectedDestruction"
-          @close="closeEditDestructionDialog"
-          @updated="onDestructionUpdated"
-        />
-      </Dialog>
+      <EditDestruction
+        v-if="bulkDestructionDialogOpen"
+        :destructions="selectedDestructionsForProcessing"
+        :auto-open="true"
+        @close="closeBulkDestructionDialog"
+        @updated="onBulkDestructionUpdated"
+      />
 
       <!-- Confirmación de Eliminación -->
       <ConfirmDialog />
@@ -289,7 +435,7 @@
 </template>
 
 <script>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import PlantillaContenido from '@/views/template/PlantillaContenido.vue'
@@ -297,10 +443,11 @@ import CreateDestruction from '@/components/destructions/CreateDestruction.vue'
 import EditDestruction from '@/components/destructions/EditDestruction.vue'
 import storagesService from '@/services/storagesService'
 import destructionsService from '@/services/destructionsHeaderService'
+import destructionSummariesService from '@/services/destructionSummariesService'
 import destructionDetailsService from '@/services/destructionDetailsService'
 import { generarActaDestruccionPDF } from '@/others/generarActaDestruccion.js'
-import { generarActaDestruccionMetodo1PDF } from '@/others/generarActaDestruccionMetodo1.js'
 import { generarActaDestruccionCompletadoPDF } from '@/others/generarActaDestruccionCompletado.js'
+import { generarActaDestruccionMetodo1PDF } from '@/others/generarActaDestruccionMetodo1.js'
 import TabView from 'primevue/tabview'
 import TabPanel from 'primevue/tabpanel'
 import Card from 'primevue/card'
@@ -345,20 +492,123 @@ export default {
 
     // Estado de Destrucción
     const destructions = ref([])
+    const destructionSummaries = ref([])
+    const loadingSummaries = ref(false)
+    const loadingSummaryPdf = ref({})
+    const selectedDestructionIds = ref([])
+    const selectedDestructionsForProcessing = computed(() =>
+      selectedDestructionIds.value
+        .map((id) =>
+          destructions.value.find((destruction) => String(destruction.id) === String(id)),
+        )
+        .filter(Boolean),
+    )
+    const bulkDestructionDialogOpen = ref(false)
+    const completedDestructions = computed(() =>
+      destructions.value.filter((destruction) => destruction.state === 'COMPLETADO'),
+    )
+    const selectableDestructions = computed(() => destructions.value.filter(isDestructionSelectable))
+    const allSelectableDestructionsSelected = computed(
+      () =>
+        selectableDestructions.value.length > 0 &&
+        selectableDestructions.value.every((destruction) =>
+          selectedDestructionIds.value.includes(String(destruction.id)),
+        ),
+    )
+    const someSelectableDestructionsSelected = computed(
+      () =>
+        !allSelectableDestructionsSelected.value &&
+        selectableDestructions.value.some((destruction) =>
+          selectedDestructionIds.value.includes(String(destruction.id)),
+        ),
+    )
     const loadingDestructions = ref(false)
-    const selectedDestruction = ref(null)
     const expandedRows = ref({})
+    const expandedSummaryRows = ref({})
     const destructionDetails = ref({})
     const loadingDetails = ref({})
 
     // Diálogos
     const destructionDialogVisible = ref(false)
-    const editDestructionDialogVisible = ref(false)
 
     // Filtros
     const filters = reactive({
       global: { value: null, matchMode: 'contains' },
     })
+    const storageFilters = reactive({ global: { value: null, matchMode: 'contains' } })
+    const summaryFilters = reactive({ global: { value: null, matchMode: 'contains' } })
+
+    const isDestructionSelectable = (destruction) =>
+      destruction?.state !== 'DESTRUCCION_MASIVA' && destruction?.state !== 'COMPLETADO'
+
+    const isDestructionSelected = (id) => selectedDestructionIds.value.includes(String(id))
+
+    const toggleDestruction = (id, checked) => {
+      const normalizedId = String(id)
+      if (checked) {
+        if (!selectedDestructionIds.value.includes(normalizedId)) {
+          selectedDestructionIds.value = [...selectedDestructionIds.value, normalizedId]
+        }
+        return
+      }
+      selectedDestructionIds.value = selectedDestructionIds.value.filter(
+        (selectedId) => selectedId !== normalizedId,
+      )
+    }
+
+    const toggleAllDestructions = (checked) => {
+      const availableIds = selectableDestructions.value.map((destruction) => String(destruction.id))
+      if (checked) {
+        selectedDestructionIds.value = [
+          ...new Set([...selectedDestructionIds.value, ...availableIds]),
+        ]
+        return
+      }
+      selectedDestructionIds.value = selectedDestructionIds.value.filter(
+        (selectedId) => !availableIds.includes(selectedId),
+      )
+    }
+
+    const confirmBulkDestruction = () => {
+      const selectedIds = selectedDestructionIds.value.filter((id) =>
+        selectableDestructions.value.some((destruction) => String(destruction.id) === id),
+      )
+      if (selectedIds.length === 0) return
+
+      const selectedActNumbers = selectedIds
+        .map((id) => destructions.value.find((destruction) => String(destruction.id) === id)?.act_number)
+        .filter(Boolean)
+        .join(', ')
+
+      confirm.require({
+        message: `Se procesarán ${selectedIds.length} acta(s): ${selectedActNumbers || selectedIds.join(', ')}. Después revisará los datos del resumen antes de guardar.`,
+        header: 'Confirmar destrucción múltiple',
+        icon: 'pi pi-exclamation-triangle',
+        acceptLabel: 'Confirmar',
+        rejectLabel: 'Cancelar',
+        accept: () => processSelectedDestructions(selectedIds),
+      })
+    }
+
+    const processSelectedDestructions = (selectedIds) => {
+      const validIds = selectedIds.filter((id) =>
+        selectableDestructions.value.some((destruction) => String(destruction.id) === id),
+      )
+      if (validIds.length === 0) return
+      selectedDestructionIds.value = [...validIds]
+      bulkDestructionDialogOpen.value = true
+    }
+
+    const closeBulkDestructionDialog = () => {
+      bulkDestructionDialogOpen.value = false
+    }
+
+    const onBulkDestructionUpdated = (result) => {
+      bulkDestructionDialogOpen.value = false
+      if (!result?.partial) selectedDestructionIds.value = []
+      loadDestructions()
+      loadDestructionSummaries()
+    }
 
     // Cargar almacenamientos
     const loadStorages = async () => {
@@ -382,6 +632,14 @@ export default {
         loadingDestructions.value = true
         const { data } = await destructionsService.getAll()
         destructions.value = data.content || data || []
+        const availableIds = new Set(
+          destructions.value
+            .filter(isDestructionSelectable)
+            .map((destruction) => String(destruction.id)),
+        )
+        selectedDestructionIds.value = selectedDestructionIds.value.filter((id) =>
+          availableIds.has(id),
+        )
       } catch (error) {
         console.error('Error cargando destrucciones:', error)
         toast.add({
@@ -392,6 +650,128 @@ export default {
         })
       } finally {
         loadingDestructions.value = false
+      }
+    }
+
+    const loadDestructionSummaries = async () => {
+      try {
+        loadingSummaries.value = true
+        const { data } = await destructionSummariesService.getAll()
+        destructionSummaries.value = data.content || data || []
+      } catch (error) {
+        console.error('Error cargando actas resumen:', error)
+        toast.add({
+          severity: 'error',
+          summary: 'Error',
+          detail: 'No se pudieron cargar las actas resumen',
+          life: 3000,
+        })
+      } finally {
+        loadingSummaries.value = false
+      }
+    }
+
+    const getSummaryItems = (summary) => {
+      const items =
+        summary?.items ||
+        summary?.destructionSummaryItems ||
+        summary?.destruction_summary_items
+      if (items) return items
+      return (summary?.destructionActs || []).map((header) => ({
+        destructionHeader: header,
+        sourceActNumber: header.actNumber || header.act_number,
+      }))
+    }
+
+    const getSummarySourceActNumber = (item) =>
+      item?.sourceActNumber ||
+      item?.source_act_number ||
+      item?.destructionHeader?.act_number ||
+      item?.destruction_header?.act_number ||
+      ''
+
+    const getSummaryHeaderId = (item) =>
+      item?.destructionHeader?.id ||
+      item?.destruction_header?.id ||
+      item?.destruction_header_id ||
+      item?.destructionHeaderId ||
+      item?.headerId ||
+      ''
+
+    const downloadSummaryReport = async (summaryRow) => {
+      const summaryKey = String(summaryRow.id)
+      try {
+        loadingSummaryPdf.value[summaryKey] = true
+        const { data: summary } = await destructionSummariesService.getById(summaryRow.id)
+        const items = getSummaryItems(summary)
+        if (items.length === 0) {
+          throw new Error('El resumen no contiene actas individuales asociadas')
+        }
+
+        const detailGroups = await Promise.all(
+          items.map(async (item) => {
+            const header =
+              item.destructionHeader ||
+              item.destruction_header ||
+              destructions.value.find(
+                (candidate) =>
+                  String(candidate.id) ===
+                  String(item.destruction_header_id ?? item.destructionHeaderId ?? item.headerId),
+              )
+            const headerId =
+              item.destruction_header_id ??
+              item.destructionHeaderId ??
+              item.destructionHeader?.id ??
+              item.destruction_header?.id ??
+              (item.destructionHeader || item.destruction_header ? null : item.id) ??
+              header?.id
+            if (headerId == null) return []
+
+            const { data } = await destructionDetailsService.getByHeaderId(headerId)
+            const details = data.content || data || []
+            const sourceHeader = {
+              ...(header || {}),
+              id: headerId,
+              act_number:
+                item.sourceActNumber ||
+                item.source_act_number ||
+                header?.actNumber ||
+                header?.act_number ||
+                '',
+            }
+            return details.map((detail) => ({ ...detail, destructionHeader: sourceHeader }))
+          }),
+        )
+
+        const summaryHeader = {
+          ...summary,
+          act_number: summary.actNumber || summary.act_number,
+          date_destruction: summary.dateDestruction || summary.date_destruction,
+          methodDestruction:
+            summary.methodDestruction ||
+            summary.method_destruction ||
+            (summary.methodDestructionId || summary.method_destruction_id
+              ? { id: summary.methodDestructionId || summary.method_destruction_id }
+              : null),
+        }
+        const details = detailGroups.flat()
+        await generarActaDestruccionMetodo1PDF(summaryHeader, {}, details)
+        toast.add({
+          severity: 'success',
+          summary: 'Acta resumen descargada',
+          detail: `${items.length} acta(s) de destrucción asociada(s).`,
+          life: 3500,
+        })
+      } catch (error) {
+        console.error('Error generando el PDF del acta resumen:', error)
+        toast.add({
+          severity: 'error',
+          summary: 'Error',
+          detail: error.response?.data?.message || error.message || 'No se pudo generar el resumen',
+          life: 4000,
+        })
+      } finally {
+        loadingSummaryPdf.value[summaryKey] = false
       }
     }
 
@@ -437,25 +817,8 @@ export default {
     // Al crear destrucción
     const onDestructionCreated = () => {
       loadDestructions()
+      loadDestructionSummaries()
       closeDestructionDialog()
-    }
-
-    // Editar destrucción
-    const editDestruction = (destruction) => {
-      selectedDestruction.value = destruction
-      editDestructionDialogVisible.value = true
-    }
-
-    // Cerrar diálogo de edición
-    const closeEditDestructionDialog = () => {
-      editDestructionDialogVisible.value = false
-      selectedDestruction.value = null
-    }
-
-    // Al actualizar destrucción
-    const onDestructionUpdated = () => {
-      loadDestructions()
-      closeEditDestructionDialog()
     }
 
     // Confirmar eliminación
@@ -490,7 +853,11 @@ export default {
     // Formatear fecha
     const formatDate = (date) => {
       if (!date) return '—'
-      return new Date(date).toLocaleDateString('es-CL')
+      const dateOnly = typeof date === 'string' ? date.match(/^(\d{4})-(\d{2})-(\d{2})/) : null
+      const parsedDate = dateOnly
+        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+        : new Date(date)
+      return Number.isNaN(parsedDate.getTime()) ? '—' : parsedDate.toLocaleDateString('es-CL')
     }
 
     const isUnitMeasurementType = (measurementType) => {
@@ -558,12 +925,11 @@ export default {
     // Descargar reporte de destrucción
     const downloadDestructionReport = async (destruction) => {
       try {
+        loadingDetails.value[destruction.id] = true
         // Si no tenemos los detalles cargados, cargarlos primero
         if (!destructionDetails.value[destruction.id]) {
-          loadingDetails.value[destruction.id] = true
           const { data } = await destructionDetailsService.getByHeaderId(destruction.id)
           destructionDetails.value[destruction.id] = data.content || data || []
-          loadingDetails.value[destruction.id] = false
         }
 
         // Generar el PDF
@@ -583,52 +949,17 @@ export default {
           detail: 'No se pudo generar el acta de destrucción',
           life: 3000,
         })
+      } finally {
+        loadingDetails.value[destruction.id] = false
       }
     }
 
-    // Descargar reporte de destrucción método 1
-    const downloadDestructionReportMethod1 = async (destruction) => {
-      try {
-        if (!destructionDetails.value[destruction.id]) {
-          loadingDetails.value[destruction.id] = true
-          const { data } = await destructionDetailsService.getByHeaderId(destruction.id)
-          destructionDetails.value[destruction.id] = data.content || data || []
-          loadingDetails.value[destruction.id] = false
-        }
-
-        // Generar el PDF con el formato del método 1
-        await generarActaDestruccionMetodo1PDF(
-          destruction,
-          {},
-          destructionDetails.value[destruction.id],
-        )
-
-        toast.add({
-          severity: 'success',
-          summary: 'PDF Generado',
-          detail: 'Acta de destrucción método 1 descargada correctamente',
-          life: 3000,
-        })
-      } catch (error) {
-        console.error('Error generando acta de destrucción método 1:', error)
-        toast.add({
-          severity: 'error',
-          summary: 'Error',
-          detail: 'No se pudo generar el acta de destrucción método 1',
-          life: 3000,
-        })
-      }
-    }
-
-    // Descargar reporte de destrucción para estado COMPLETADO (otros métodos)
     const downloadDestructionReportCompletado = async (destruction) => {
       try {
-        // Si no tenemos los detalles cargados, cargarlos primero
+        loadingDetails.value[destruction.id] = true
         if (!destructionDetails.value[destruction.id]) {
-          loadingDetails.value[destruction.id] = true
           const { data } = await destructionDetailsService.getByHeaderId(destruction.id)
           destructionDetails.value[destruction.id] = data.content || data || []
-          loadingDetails.value[destruction.id] = false
         }
 
         // Generar el PDF con el formato para COMPLETADO
@@ -651,33 +982,50 @@ export default {
           detail: 'No se pudo generar el acta de destrucción',
           life: 3000,
         })
+      } finally {
+        loadingDetails.value[destruction.id] = false
       }
     }
 
     onMounted(() => {
       loadStorages()
       loadDestructions()
+      loadDestructionSummaries()
     })
 
     return {
       storages,
       selectedStorages,
       destructions,
+      destructionSummaries,
+      loadingSummaries,
+      loadingSummaryPdf,
+      selectedDestructionIds,
+      selectedDestructionsForProcessing,
+      bulkDestructionDialogOpen,
+      selectableDestructions,
+      allSelectableDestructionsSelected,
+      someSelectableDestructionsSelected,
       loadingDestructions,
       expandedRows,
       destructionDetails,
       loadingDetails,
       destructionDialogVisible,
-      editDestructionDialogVisible,
-      selectedDestruction,
       filters,
+      storageFilters,
+      summaryFilters,
+      expandedSummaryRows,
+      isDestructionSelectable,
+      isDestructionSelected,
+      toggleDestruction,
+      toggleAllDestructions,
+      confirmBulkDestruction,
+      closeBulkDestructionDialog,
+      onBulkDestructionUpdated,
       openDestructionDialog,
       closeDestructionDialog,
       onDestructionCreated,
       onRowExpand,
-      editDestruction,
-      closeEditDestructionDialog,
-      onDestructionUpdated,
       confirmDelete,
       formatDate,
       formatStorageAmount,
@@ -686,8 +1034,12 @@ export default {
       getDestructionDetailUnitLabel,
       getDestructionSeverity,
       downloadDestructionReport,
-      downloadDestructionReportMethod1,
       downloadDestructionReportCompletado,
+      getSummaryItems,
+      getSummarySourceActNumber,
+      getSummaryHeaderId,
+      downloadSummaryReport,
+      completedDestructions,
     }
   },
 }

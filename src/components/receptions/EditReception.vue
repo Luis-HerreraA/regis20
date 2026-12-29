@@ -496,6 +496,7 @@ import institutionTypesService from '@/services/institutionTypesService'
 import communesService from '@/services/communesService'
 import locationsService from '@/services/locationsService'
 import substancesTypesService from '@/services/substancesTypesService'
+import packagingsService from '@/services/packagingsService'
 import gradesService from '@/services/gradesService'
 import receptionsHistoryService from '@/services/receptionsHistoryService'
 import {
@@ -550,6 +551,7 @@ export default {
     const communes = ref([])
     const locations = ref([])
     const substancesTypes = ref([])
+    const packagings = ref([])
     const grades = ref([])
     const editDescription = ref('') // descripción del cambio
     const showValidationError = ref(false) // bandera si intenta guardar sin descripción
@@ -817,13 +819,14 @@ export default {
     const fetchDropdownData = async () => {
       try {
         isLoading.value = true
-        const [instRes, typeRes, commRes, locRes, subRes, gradesRes] = await Promise.all([
+        const [instRes, typeRes, commRes, locRes, subRes, gradesRes, packRes] = await Promise.all([
           institutionsService.getAll(),
           institutionTypesService.getAll(),
           communesService.getAll(),
           locationsService.getAll(),
           substancesTypesService.getAll(),
           gradesService.getAll(),
+          packagingsService.getAll(),
         ])
 
         institutions.value = instRes.data || []
@@ -832,6 +835,7 @@ export default {
         locations.value = locRes.data || []
         substancesTypes.value = subRes.data || []
         grades.value = gradesRes.data || []
+        packagings.value = packRes.data || []
       } catch (err) {
         console.error('❌ Error cargando datos para dropdowns:', err)
         toast.add({
@@ -1030,7 +1034,7 @@ export default {
           weight_net: s.weight_net ?? null,
           unity: s.unity ?? null,
           substanceType: s.substanceType ? s.substanceType.id : s.substanceType || null,
-          packaging: DEFAULT_PACKAGING_ID,
+          packaging: s.packaging ?? DEFAULT_PACKAGING_ID,
           commune: s.commune ? s.commune.id : s.commune || null,
         }))
       } catch (e) {
@@ -1064,7 +1068,7 @@ export default {
           weight_net: s.weight_net ?? null,
           unity: s.unity ?? null,
           substanceType: s.substanceType?.id ?? null,
-          packaging: DEFAULT_PACKAGING_ID,
+          packaging: s.packaging ?? DEFAULT_PACKAGING_ID,
           commune: s.commune?.id ?? null,
         }))
       } catch (e) {
@@ -1289,6 +1293,14 @@ export default {
       return value ?? null
     }
 
+    const getFullRelation = (value, options) => {
+      if (value == null) return null
+      const id = getRelationId(value)
+      const fullRelation = options.find((option) => String(option.id) === String(id))
+      if (fullRelation) return fullRelation
+      return typeof value === 'object' ? value : { id }
+    }
+
     const buildReceptionForSubstance = (savedReception = {}) => {
       const reception = JSON.parse(
         JSON.stringify({
@@ -1304,8 +1316,15 @@ export default {
 
     const buildSubstancePayload = (substance, reception) => {
       const resolvedMeasurementType = getResolvedMeasurementType(substance)
-      const substanceTypeId = getRelationId(substance.substanceType)
-      const communeId = getRelationId(substance.commune)
+      const substanceType = getFullRelation(substance.substanceType, substancesTypes.value)
+      const commune = getFullRelation(substance.commune, communes.value)
+      const packaging = getFullRelation(
+        substance.packaging ?? DEFAULT_PACKAGING_ID,
+        packagings.value,
+      )
+      if (packaging && typeof packaging !== 'object') {
+        throw new Error(`No se encontró el empaque ${DEFAULT_PACKAGING_ID}`)
+      }
       const unitQuantity = hasValue(substance.unit_quantity)
         ? String(substance.unit_quantity).trim()
         : null
@@ -1323,9 +1342,9 @@ export default {
         weight_net: hasValue(substance.weight_net) ? Number(substance.weight_net) : null,
         unity: resolvedMeasurementType,
         reception,
-        substanceType: substanceTypeId ? { id: substanceTypeId } : null,
-        packaging: { id: DEFAULT_PACKAGING_ID },
-        commune: communeId ? { id: communeId } : null,
+        substanceType,
+        packaging,
+        commune,
         ...(substance.state ? { state: substance.state } : {}),
       }
     }

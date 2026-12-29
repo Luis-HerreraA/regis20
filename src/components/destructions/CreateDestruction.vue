@@ -115,11 +115,10 @@
       <div class="flex justify-content-end gap-2 mt-3">
         <Button label="Cancelar" icon="pi pi-times" @click="handleCancel" text />
         <Button
-          label="Guardar"
+          label="Revisar y guardar"
           icon="pi pi-check"
-          @click="saveDestruction"
-          :loading="isSaving"
-          :disabled="isLoading"
+          @click="requestSaveDestruction"
+          :disabled="isLoading || isSaving"
         />
       </div>
     </div>
@@ -242,11 +241,53 @@
       <template #footer>
         <Button label="Cancelar" icon="pi pi-times" @click="closeDialog" text />
         <Button
-          label="Guardar"
+          label="Revisar y guardar"
           icon="pi pi-check"
-          @click="saveDestruction"
+          @click="requestSaveDestruction"
+          :disabled="isLoading || isSaving"
+        />
+      </template>
+    </Dialog>
+
+    <Dialog
+      v-model:visible="reviewVisible"
+      modal
+      header="Revisar destrucción"
+      :style="{ width: 'min(46rem, 95vw)' }"
+      :closable="!isSaving"
+      :closeOnEscape="!isSaving"
+    >
+      <p class="mb-3">
+        Confirme los datos antes de crear el acta de destrucción y su resumen.
+      </p>
+      <div class="grid mb-3">
+        <div class="col-12 md:col-6"><strong>N° de acta:</strong> {{ form.act_number }}</div>
+        <div class="col-12 md:col-6"><strong>Fecha:</strong> {{ formatDisplayDate(form.date_destruction) }}</div>
+        <div class="col-12 md:col-6"><strong>Método:</strong> {{ selectedMethodName }}</div>
+        <div class="col-12 md:col-6"><strong>Contramuestras:</strong> {{ substances.length }}</div>
+        <div class="col-12"><strong>Cantidad total:</strong> {{ amountSummary }}</div>
+      </div>
+      <DataTable :value="substances" size="small" scrollable scrollHeight="16rem">
+        <Column header="Muestra">
+          <template #body="slotProps">{{ slotProps.data.substance?.nsubstance || slotProps.data.id }}</template>
+        </Column>
+        <Column header="Acta origen">
+          <template #body="slotProps">{{ slotProps.data.substance?.reception?.number || '—' }}</template>
+        </Column>
+        <Column header="Cantidad">
+          <template #body="slotProps">
+            {{ formatStorageAmount(slotProps.data) }} {{ getStorageUnitLabel(slotProps.data) }}
+          </template>
+        </Column>
+      </DataTable>
+      <template #footer>
+        <Button label="Volver a editar" text :disabled="isSaving" @click="reviewVisible = false" />
+        <Button
+          label="Confirmar y guardar"
+          icon="pi pi-check"
           :loading="isSaving"
-          :disabled="isLoading"
+          :disabled="isSaving"
+          @click="saveDestruction"
         />
       </template>
     </Dialog>
@@ -258,8 +299,10 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import destructionsService from '@/services/destructionsHeaderService.js'
 import destructionDetailsService from '@/services/destructionDetailsService.js'
+import destructionSummariesService from '@/services/destructionSummariesService.js'
 import methodsDestructionsService from '@/services/methodsDestructionsService.js'
 import storagesService from '@/services/storagesService.js'
+import usersService from '@/services/usersService.js'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import DataTable from 'primevue/datatable'
@@ -298,6 +341,7 @@ export default {
     const visible = ref(false)
     const isLoading = ref(false)
     const isSaving = ref(false)
+    const reviewVisible = ref(false)
     const methodsDestructions = ref([])
 
     const stateOptions = ref(['PENDIENTE', 'COMPLETADO', 'CANCELADO', 'BORRADOR'])
@@ -366,6 +410,29 @@ export default {
       return totalAmount.value.toFixed(2)
     })
 
+    const amountSummary = computed(() => {
+      const totals = props.substances.reduce(
+        (result, storage) => {
+          const unit = getStorageUnitLabel(storage)
+          result[unit] = (result[unit] || 0) + getStorageAmount(storage)
+          return result
+        },
+        {},
+      )
+      return Object.entries(totals)
+        .map(([unit, amount]) => `${unit === 'und' ? Math.trunc(amount) : amount.toFixed(2)} ${unit}`)
+        .join(' · ') || '—'
+    })
+
+    const selectedMethodName = computed(
+      () => methodsDestructions.value.find((method) => String(method.id) === String(form.value.methodDestructionId))?.name || '—',
+    )
+
+    const formatDisplayDate = (date) =>
+      date instanceof Date && !Number.isNaN(date.getTime())
+        ? date.toLocaleDateString('es-CL')
+        : '—'
+
     const loadMethodsDestructions = async () => {
       try {
         const { data } = await methodsDestructionsService.getAll()
@@ -420,6 +487,15 @@ export default {
       return `${day}-${month}-${year}`
     }
 
+    const formatDateIso = (date) => {
+      if (!date) return ''
+      const d = new Date(date)
+      const day = String(d.getDate()).padStart(2, '0')
+      const month = String(d.getMonth() + 1).padStart(2, '0')
+      const year = d.getFullYear()
+      return `${year}-${month}-${day}`
+    }
+
     const validateForm = () => {
       errors.value = {}
 
@@ -449,7 +525,7 @@ export default {
       return Object.keys(errors.value).length === 0
     }
 
-    const saveDestruction = async () => {
+    const requestSaveDestruction = () => {
       if (!validateForm()) {
         toast.add({
           severity: 'warn',
@@ -460,9 +536,19 @@ export default {
         return
       }
 
+      reviewVisible.value = true
+    }
+
+    const saveDestruction = async () => {
+      if (isSaving.value || !validateForm()) return
+
       isSaving.value = true
       try {
         const userId = parseInt(localStorage.getItem('user_id')) || 1
+        const methodDestruction = methodsDestructions.value.find(
+          (method) => String(method.id) === String(form.value.methodDestructionId),
+        )
+        const { data: user } = await usersService.getById(userId)
 
         // 1. Crear el destruction_header
         const headerPayload = {
@@ -471,8 +557,8 @@ export default {
           observation: form.value.observation || null,
           state: form.value.state,
           weight: totalAmount.value,
-          methodDestruction: { id: form.value.methodDestructionId },
-          user: { id: userId },
+          methodDestruction,
+          user,
         }
 
         console.log('📤 Creando destruction header:', headerPayload)
@@ -480,6 +566,9 @@ export default {
         console.log('✅ Destruction header creado:', createdHeader)
 
         // 2. Crear un destruction_detail por cada storage
+        let detailErrorCount = 0
+        const detailErrorIds = []
+        const storageUpdateErrorIds = []
         if (props.substances && props.substances.length > 0) {
           let successCount = 0
           let errorCount = 0
@@ -533,6 +622,7 @@ export default {
                 console.log('📤 Actualizando storage:', storageUpdatePayload)
                 await storagesService.update(storage.id, storageUpdatePayload)
               } catch (updateError) {
+                storageUpdateErrorIds.push(storage.id)
                 console.warn(
                   '⚠️ No se pudo actualizar estado del storage:',
                   storage.id,
@@ -544,28 +634,67 @@ export default {
             } catch (detailError) {
               console.error('❌ Error creando detail para storage:', storage.id, detailError)
               errorCount++
+              detailErrorIds.push(storage.substance?.nsubstance || storage.id)
             }
           }
 
           console.log(`✅ Details creados: ${successCount} exitosos, ${errorCount} con error`)
+          detailErrorCount = errorCount
 
-          if (errorCount > 0) {
-            toast.add({
-              severity: 'warn',
-              summary: 'Advertencia',
-              detail: `Se creó la destrucción pero ${errorCount} detalle(s) tuvieron errores`,
-              life: 4000,
+        }
+
+        let summaryCreated = false
+        let summaryCreationFailed = false
+        if (props.substances && props.substances.length > 0 && detailErrorCount === 0) {
+          try {
+            await destructionSummariesService.create({
+              actNumber: form.value.act_number,
+              dateDestruction: formatDateIso(form.value.date_destruction),
+              observation: form.value.observation || null,
+              methodDestructionId: Number(form.value.methodDestructionId),
+              destructionHeaderIds: [createdHeader.id],
             })
+            summaryCreated = true
+          } catch (summaryError) {
+            summaryCreationFailed = true
+            console.error('Error registrando el acta resumen de contramuestras:', summaryError)
           }
         }
 
         emit('created', createdHeader)
+        reviewVisible.value = false
         toast.add({
-          severity: 'success',
-          summary: 'Éxito',
-          detail: 'Destrucción creada correctamente',
-          life: 3000,
+          severity: summaryCreationFailed || detailErrorCount > 0 || storageUpdateErrorIds.length > 0 ? 'warn' : 'success',
+          summary: detailErrorCount > 0
+            ? 'Destrucción creada parcialmente; resumen no registrado'
+            : summaryCreationFailed
+              ? 'Destrucción creada; resumen no registrado'
+              : 'Éxito',
+          detail: detailErrorCount > 0
+            ? `La destrucción se creó, pero ${detailErrorCount} detalle(s) fallaron y no se creó el acta resumen.`
+            : summaryCreationFailed
+              ? 'La destrucción y sus detalles se guardaron, pero no se pudo registrar el acta resumen.'
+              : summaryCreated
+                ? 'Destrucción y acta resumen creadas correctamente'
+                : 'Destrucción creada correctamente',
+          life: detailErrorCount > 0 || summaryCreationFailed ? 6000 : 3000,
         })
+        if (storageUpdateErrorIds.length > 0) {
+          toast.add({
+            severity: 'warn',
+            summary: 'Estados de almacenamiento pendientes',
+            detail: `No se actualizaron los almacenamientos: ${storageUpdateErrorIds.join(', ')}. Consulte esos registros antes de repetir la operación.`,
+            life: 8000,
+          })
+        }
+        if (detailErrorIds.length > 0) {
+          toast.add({
+            severity: 'error',
+            summary: 'Contramuestras no procesadas',
+            detail: detailErrorIds.join(', '),
+            life: 8000,
+          })
+        }
         if (props.substances && props.substances.length > 0) {
           emit('close')
         } else {
@@ -606,12 +735,17 @@ export default {
       hasMixedUnits,
       totalUnitLabel,
       formattedTotalAmount,
+      amountSummary,
+      selectedMethodName,
+      formatDisplayDate,
       getStorageUnitLabel,
       formatStorageAmount,
       openDialog,
       closeDialog,
       handleCancel,
       saveDestruction,
+      requestSaveDestruction,
+      reviewVisible,
     }
   },
 }

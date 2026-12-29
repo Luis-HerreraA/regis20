@@ -184,12 +184,15 @@
                 :disabled="hasConfiguredSampleMeasurement(selectedSubstanceType)"
               />
               <small v-if="hasConfiguredSampleMeasurement(selectedSubstanceType)" class="text-500">
-                Unidad definida por tipo de muestra: {{ getSampleMeasurementType(selectedSubstanceType, 'reception').toLowerCase() }}.
+                Unidad definida por tipo de muestra:
+                {{ getSampleMeasurementType(selectedSubstanceType, 'reception').toLowerCase() }}.
               </small>
             </div>
 
             <div class="field col-12 md:col-2">
-              <label>{{ isUnitMeasurement ? 'Peso bruto referencial (g)' : 'Peso bruto (g) *' }}</label>
+              <label>{{
+                isUnitMeasurement ? 'Peso bruto referencial (g)' : 'Peso bruto (g) *'
+              }}</label>
               <InputNumber
                 v-model="newSubstance.weight"
                 :min="0"
@@ -221,7 +224,11 @@
 
             <div class="field col-12 md:col-2">
               <label>
-                {{ isUnitMeasurement ? 'Cantidad recepcionada (unidades) *' : 'Unidades referenciales' }}
+                {{
+                  isUnitMeasurement
+                    ? 'Cantidad recepcionada (unidades) *'
+                    : 'Unidades referenciales'
+                }}
               </label>
               <InputNumber
                 v-model="newSubstance.unit_quantity"
@@ -376,13 +383,11 @@ import institutionTypesService from '@/services/institutionTypesService'
 import communesService from '@/services/communesService'
 import locationsService from '@/services/locationsService'
 import substancesTypesService from '@/services/substancesTypesService'
+import packagingsService from '@/services/packagingsService'
 import gradesService from '@/services/gradesService'
 import preAnalysisService from '@/services/preAnalysisService'
 import { generarActaPDF } from '@/others/generarActa'
-import {
-  getSampleMeasurementType,
-  hasConfiguredSampleMeasurement,
-} from '@/utils/sampleMeasurement'
+import { getSampleMeasurementType, hasConfiguredSampleMeasurement } from '@/utils/sampleMeasurement'
 
 export default {
   name: 'RecepcionComponent',
@@ -419,6 +424,7 @@ export default {
     const communes = ref([])
     const locations = ref([])
     const substancesTypes = ref([])
+    const packagings = ref([])
     const grades = ref([])
 
     const form = reactive({
@@ -624,8 +630,7 @@ export default {
 
       if (
         hasValue(substance.unit_quantity) &&
-        (Number(substance.unit_quantity) <= 0 ||
-          !Number.isInteger(Number(substance.unit_quantity)))
+        (Number(substance.unit_quantity) <= 0 || !Number.isInteger(Number(substance.unit_quantity)))
       ) {
         toast.add({
           severity: 'warn',
@@ -704,13 +709,14 @@ export default {
     const fetchDropdownData = async () => {
       try {
         isLoading.value = true
-        const [instRes, typeRes, commRes, locRes, subRes, gradesRes] = await Promise.all([
+        const [instRes, typeRes, commRes, locRes, subRes, gradesRes, packRes] = await Promise.all([
           institutionsService.getAll(),
           institutionTypesService.getAll(),
           communesService.getAll(),
           locationsService.getAll(),
           substancesTypesService.getAll(),
           gradesService.getAll(),
+          packagingsService.getAll(),
         ])
 
         institutions.value = instRes.data || []
@@ -719,6 +725,7 @@ export default {
         locations.value = locRes.data || []
         substancesTypes.value = subRes.data || []
         grades.value = gradesRes.data || []
+        packagings.value = packRes.data || []
       } catch (err) {
         console.error('❌ Error cargando datos para dropdowns:', err)
       } finally {
@@ -734,6 +741,32 @@ export default {
     const getCommuneName = (communeId) => {
       const commune = communes.value.find((c) => c.id === communeId)
       return commune ? commune.name : 'Desconocido'
+    }
+
+    const getRelationId = (relation) => {
+      let value = relation
+      while (value && typeof value === 'object') value = value.id
+      return value ?? null
+    }
+
+    const getFullRelation = (relation, options) => {
+      if (relation == null) return null
+      const id = getRelationId(relation)
+      const fullRelation = options.find((option) => String(option.id) === String(id))
+      if (fullRelation) return fullRelation
+      return typeof relation === 'object' ? relation : null
+    }
+
+    const getSubstanceRelations = (substance) => {
+      const communeSource = form.police.institutionType?.commune
+      const packaging = getFullRelation(substance.packaging ?? DEFAULT_PACKAGING_ID, packagings.value)
+      if (!packaging) throw new Error(`No se encontró el empaque ${DEFAULT_PACKAGING_ID}`)
+
+      return {
+        substanceType: getFullRelation(substance.substanceType, substancesTypes.value),
+        packaging,
+        commune: getFullRelation(communeSource, communes.value),
+      }
     }
 
     watch(
@@ -1105,6 +1138,7 @@ export default {
         // 2. Luego crear las sustancias asociadas a esta recepción
         if (form.substances.length > 0) {
           const substancesPromises = form.substances.map((substance) => {
+            const relations = getSubstanceRelations(substance)
             const substancePayload = {
               nsubstance: substance.nsubstance,
               nue: substance.nue,
@@ -1114,11 +1148,7 @@ export default {
               weight: substance.weight,
               weight_net: substance.weight_net, // 🆕
               reception: receptionResponse.data,
-              substanceType: substance.substanceType ? { id: substance.substanceType } : null,
-              packaging: { id: DEFAULT_PACKAGING_ID },
-              commune: form.police.institutionType?.commune?.id
-                ? { id: form.police.institutionType.commune.id }
-                : null,
+              ...relations,
             }
             return substancesService.create(substancePayload)
           })
@@ -1189,6 +1219,7 @@ export default {
         let createdSubstances = []
         if (form.substances.length > 0) {
           const substancesPromises = form.substances.map((substance) => {
+            const relations = getSubstanceRelations(substance)
             const substancePayload = {
               nsubstance: substance.nsubstance,
               nue: substance.nue,
@@ -1198,11 +1229,7 @@ export default {
               weight: substance.weight,
               weight_net: substance.weight_net, // 🆕
               reception: receptionResponse.data,
-              substanceType: substance.substanceType ? { id: substance.substanceType } : null,
-              packaging: { id: DEFAULT_PACKAGING_ID },
-              commune: form.police.institutionType?.commune?.id
-                ? { id: form.police.institutionType.commune.id }
-                : null,
+              ...relations,
             }
             return substancesService.create(substancePayload)
           })
